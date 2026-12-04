@@ -301,6 +301,7 @@ impl ShortcutManager {
         let asr_engine = app.state::<Arc<AsrEngine>>();
         let audio_capture = app.state::<Arc<AudioCapture>>();
         let is_online = asr_engine.is_active_session_online();
+        let auto_paste = self.settings.read().auto_paste;
 
         // Stop capture, flush resampler, finalize ASR session
         audio_capture.stop_capture();
@@ -308,12 +309,23 @@ impl ShortcutManager {
 
         self.state_machine.write().on_finalized();
 
-        // Keep overlay shown and focused so the user can inspect, edit, and copy the text.
-        // Voice Activation intentionally remains paused while PttState::Result is active.
-        OverlayManager::center_on_active_monitor(app);
-        let _ = OverlayManager::show(app, false);
         if !is_online {
-            let _ = app.emit("quick-dictation://finalized", ());
+            if auto_paste {
+                // Signal the frontend to collect the final text and invoke auto-paste.
+                // The frontend is the single source of truth for the formatted transcript,
+                // so we ask it to do the paste rather than duplicating text assembly here.
+                let _ = app.emit("quick-dictation://finalized", ());
+                let _ = app.emit("quick-dictation://auto-paste-requested", ());
+            } else {
+                // Keep overlay shown so the user can review, edit, and paste manually.
+                OverlayManager::center_on_active_monitor(app);
+                let _ = OverlayManager::show(app, false);
+                let _ = app.emit("quick-dictation://finalized", ());
+            }
+        } else {
+            // Online (Gemini) path: overlay stays open until transcription result arrives.
+            OverlayManager::center_on_active_monitor(app);
+            let _ = OverlayManager::show(app, false);
         }
     }
 

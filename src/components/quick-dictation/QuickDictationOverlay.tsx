@@ -58,6 +58,9 @@ export const QuickDictationOverlay: React.FC = () => {
   const [isRefiningGemini, setIsRefiningGemini] = useState(false);
   const [isTranscribingOnline, setIsTranscribingOnline] = useState(false);
   const [rawTranscriptBeforeAi, setRawTranscriptBeforeAi] = useState<string | null>(null);
+  const [autoPasteEnabled, setAutoPasteEnabled] = useState<boolean>(false);
+
+  const transcriptTextRef = useRef<string>('');
 
   const committedWordsRef = useRef<WordItem[]>([]);
   const openWordsRef = useRef<WordItem[]>([]);
@@ -70,6 +73,10 @@ export const QuickDictationOverlay: React.FC = () => {
   useEffect(() => {
     committedWordsRef.current = committedWords;
   }, [committedWords]);
+
+  useEffect(() => {
+    transcriptTextRef.current = transcriptText;
+  }, [transcriptText]);
 
   useEffect(() => {
     openWordsRef.current = openWords;
@@ -97,6 +104,10 @@ export const QuickDictationOverlay: React.FC = () => {
   useEffect(() => {
     startTimeRef.current = Date.now();
     refreshExecutionMode();
+    // Load quick dictation settings to know if auto-paste is active
+    invoke<{ autoPaste: boolean }>('get_quick_dictation_settings')
+      .then((s) => setAutoPasteEnabled(s.autoPaste))
+      .catch(() => {});
     invoke<string>('get_quick_dictation_state')
       .then((st) => {
         if (st === 'result') {
@@ -350,6 +361,22 @@ export const QuickDictationOverlay: React.FC = () => {
       });
       unlistens.push(uFinalized);
 
+      // Auto-paste: fired by the backend when auto_paste setting is ON.
+      // We wait for the finalized text to be committed to state, then paste without
+      // showing the review overlay.
+      const uAutoPaste = await listen('quick-dictation://auto-paste-requested', () => {
+        // Use ref so we always get the latest transcript value regardless of render timing.
+        setTimeout(() => {
+          const text = transcriptTextRef.current || textareaRef.current?.value || '';
+          if (text.trim()) {
+            invoke('trigger_quick_dictation_paste', { text }).catch((err) => {
+              console.error('Auto-paste failed:', err);
+            });
+          }
+        }, 50);
+      });
+      unlistens.push(uAutoPaste);
+
       const uDismissed = await listen('quick-dictation://dismissed', () => {
         setCommittedWords([]);
         committedWordsRef.current = [];
@@ -539,6 +566,12 @@ export const QuickDictationOverlay: React.FC = () => {
             >
               {execMode === 'online' ? 'Gemini' : 'Offline'}
             </span>
+            {autoPasteEnabled && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-semibold border bg-violet-500/15 border-violet-400/30 text-violet-300 pointer-events-none">
+                <ClipboardPaste className="w-2.5 h-2.5" />
+                {language === 'fa' ? 'درج خودکار' : 'Auto-paste'}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center space-x-2">
