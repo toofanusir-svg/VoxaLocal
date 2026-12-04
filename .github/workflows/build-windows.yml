@@ -1,0 +1,70 @@
+﻿name: 'Build Windows EXE'
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'win-*'
+
+jobs:
+  build-windows:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri'
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Download wake-word KWS model
+        shell: pwsh
+        run: |
+          $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"
+          $expected = "F170013B4716E41B62B9BFD809687C207CEF798EF9BC6534D524E17AF9B6561A"
+          $tmp = Join-Path $env:RUNNER_TEMP "kws_model.tar.bz2"
+          Invoke-WebRequest -Uri $url -OutFile $tmp
+          $actual = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToUpper()
+          if ($actual -ne $expected) { throw "SHA256 mismatch: $actual != $expected" }
+          New-Item -ItemType Directory -Force -Path "src-tauri/models/wakeword" | Out-Null
+          tar -xjf $tmp --strip-components=1 -C "src-tauri/models/wakeword"
+          $kw = "▁HE Y ▁ VO X A @hey_voxa`n▁HE Y VO X A @hey_voxa`n▁HE Y ▁ VO K S A @hey_voxa`n▁HE Y VO K S A @hey_voxa`n▁HE Y ▁VA X A @hey_voxa`n▁HE Y ▁VA K S A @hey_voxa`n▁HE Y ▁W O X A @hey_voxa`n▁HE Y ▁W O K S A @hey_voxa`n▁HE Y ▁WA K S A @hey_voxa`n▁HE Y ▁BO X A @hey_voxa`n▁HE Y ▁F O X A @hey_voxa`n▁E Y ▁ VO X A @hey_voxa`n▁E Y ▁ VO K S A @hey_voxa`n"
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Resolve-Path "src-tauri/models/wakeword") "keywords.txt"),
+            $kw,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+
+      - name: Build Tauri Windows app
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: win-v2.0.1
+          releaseName: 'VoxaLocal Windows v2.0.1 (Phase-1: Auto-paste)'
+          releaseBody: |
+            ## VoxaLocal v2.0.1 — Windows (Phase-1)
+
+            ### تغییرات این نسخه
+            - **Auto-paste**: متن دیکته‌شده مستقیماً در برنامه‌ای که قبل از Hotkey فعال بوده paste می‌شود
+            - فعال کردن: Settings → Shortcuts → Auto-paste → ON
+
+            ### نصب
+            فایل `.exe` را دانلود و اجرا کنید.
+          releaseDraft: false
+          prerelease: false
